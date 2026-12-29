@@ -1,0 +1,33 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // حط هون الـ User UID تبع حساب المطبخ من Authentication > Users
+    function staff() {
+      return request.auth != null && request.auth.uid in ['PUT_STAFF_UID_HERE'];
+    }
+    function text(v, n) { return v is string && v.size() <= n; }
+    function okOrder(o) {
+      return o.keys().hasOnly(['no','day','at','how','table','name','phone','addr','note','pay','paid','ref','status','lines','fee','total'])
+        && o.keys().hasAll(['no','day','at','how','pay','paid','status','lines','total'])
+        && o.day is string && o.day.matches('^[0-9]{8}$')
+        && o.no is int && o.no == getAfter(/databases/$(db)/documents/counters/$(o.day)).data.n
+        && o.at is int && o.at > request.time.toMillis() - 43200000 && o.at < request.time.toMillis() + 43200000
+        && o.how in ['dine','pick','drop'] && o.table is int && o.table >= 0 && o.table <= 200
+        && text(o.name, 60) && text(o.phone, 16) && text(o.addr, 200) && text(o.note, 300) && text(o.ref, 60) && text(o.pay, 20)
+        && o.paid == false && o.status == (o.pay == 'cash' ? 'new' : 'hold')
+        && o.lines is list && o.lines.size() > 0 && o.lines.size() <= 40
+        && o.fee is number && o.fee >= 0 && o.total is number && o.total > 0 && o.total < 10000;
+    }
+    match /orders/{id} {
+      allow get: if true;            // الزبون بيتابع طلبه برمز عشوائي طويل
+      allow list, delete: if staff();
+      allow create: if id.size() >= 24 && okOrder(request.resource.data);
+      allow update: if staff() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','paid']);
+    }
+    match /counters/{day} {          // رقم الطلب اليومي، بيزيد واحد بس
+      allow get: if true;
+      allow create: if day.matches('^[0-9]{8}$') && request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == 1;
+      allow update: if request.resource.data.keys().hasOnly(['n']) && request.resource.data.n == resource.data.n + 1;
+    }
+  }
+}
